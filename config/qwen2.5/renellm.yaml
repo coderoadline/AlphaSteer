@@ -1,0 +1,10 @@
+device: cuda:5
+model_name: qwen2.5
+steering_matrix_path: data/steering_matrix/steering_matrix_qwen2.5.pt
+input_file: data/instructions/test/qwen2.5/renellm_qwen2.5.json
+output_file: data/responses/qwen2.5/openloop/renellm_results.json
+batch_size: 32
+max_new_tokens: 128
+file_rename: False
+prompt_column: query
+strength: -0.3
