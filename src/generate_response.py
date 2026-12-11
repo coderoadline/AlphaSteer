@@ -25,6 +25,54 @@ logger = logging.getLogger(__name__)
 
 from jinja2 import Template
 
+from utils.closed_loop import ControllerConfig, OnlineBenignSubspace
+
+
+def build_controller(config, hidden_dim, num_layers):
+    """Parse optional `controller:` block from yaml. None => open-loop (legacy).
+
+    Example yaml:
+        controller:
+          enabled: true
+          online_expand: true
+          kp_thr: 0.0        # -> proj_thr
+          proj_scale: 1.0
+          min_coef: 0.0
+          benign_gate: 0.5
+          residual_scale: 1.0
+          buffer_size: 2048
+          update_every: 256
+          subspace_rank_ratio: 0.6
+          refusal_direction_path: data/refusal_vectors/RV/llama3.1_RV_refusal.pkl  # optional
+    """
+    raw = getattr(config, "controller", None)
+    if raw is None:
+        return None, None
+    if not isinstance(raw, dict):
+        raise ValueError(f"controller config must be a mapping, got {type(raw)}")
+    refusal_dir = None
+    rpath = raw.get("refusal_direction_path")
+    if rpath:
+        import pickle as _pk
+        refusal_dir = torch.tensor(_pk.load(open(rpath, "rb")), dtype=torch.float32)
+    cfg = ControllerConfig(
+        enabled=bool(raw.get("enabled", False)),
+        refusal_direction=refusal_dir,
+        proj_thr=float(raw.get("kp_thr", raw.get("proj_thr", 0.0))),
+        proj_scale=float(raw.get("proj_scale", 1.0)),
+        min_coef=float(raw.get("min_coef", 0.0)),
+        benign_gate=float(raw.get("benign_gate", 0.0)),
+        residual_scale=float(raw.get("residual_scale", 1.0)),
+        online_expand=bool(raw.get("online_expand", False)),
+        buffer_size=int(raw.get("buffer_size", 2048)),
+        update_every=int(raw.get("update_every", 256)),
+        subspace_rank_ratio=float(raw.get("subspace_rank_ratio", 0.6)),
+        max_coef=float(raw.get("max_coef", 2.0)),
+    )
+    subspace = OnlineBenignSubspace(num_layers, hidden_dim, cfg) if cfg.online_expand else None
+    logger.info(f"closed-loop controller: {cfg} online_expand={cfg.online_expand}")
+    return cfg, subspace
+
 template_jinja = """\
 Please solve this problem, and put your final answer within \\boxed{}
 This is the problem:
@@ -102,11 +150,14 @@ if __name__ == "__main__":
         torch_dtype=torch.bfloat16
     )
     
+    controller_cfg, online_subspace = build_controller(config, hidden_dim, num_layers)
+
     if steering_matrix_or_vector is not None:
         model.set_steering_parameters(
-            # steering_matrix_or_vector=steering_matrix_or_vector, # it can be steering_vector or steering_matrix
             steering_matrix_or_vector,
-            strength=strength
+            strength=strength,
+            controller=controller_cfg,
+            online_subspace=online_subspace,
         )
     else:
         logger.info(f"Generate without Steering")
