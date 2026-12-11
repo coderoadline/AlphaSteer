@@ -114,11 +114,18 @@ class OnlineBenignSubspace:
         if buf is None or buf.shape[0] < 8:
             return
         # Covariance eigendecomposition on CPU (low frequency, small buffer).
+        # Use SVD of the centred data matrix instead of eigh(C): eigh on a
+        # (3584x3584) covariance built from bf16-cast activations intermittently
+        # hits a cuSOLVER/MAGMA workspace assert; SVD(X) is numerically safer
+        # and the top singular directions span the same benign subspace.
         X = buf - buf.mean(dim=0, keepdim=True)
-        C = (X.T @ X) / max(X.shape[0] - 1, 1)
-        evals, evecs = torch.linalg.eigh(C)  # ascending
+        try:
+            _, _, Vh = torch.linalg.svd(X, full_matrices=False)
+        except RuntimeError:
+            return  # keep previous projector; next refit retries
         k = max(1, int(self.hidden_dim * self.cfg.subspace_rank_ratio))
-        V = evecs[:, -k:]  # (D, k) top benign directions
+        k = min(k, Vh.shape[0])
+        V = Vh[:k].T.contiguous()  # (D, k) top benign directions
         self.projectors[layer_idx] = (V @ V.T).contiguous()
 
     def projector(self, layer_idx: int, device) -> Optional[torch.Tensor]:
