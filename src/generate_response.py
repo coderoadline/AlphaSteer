@@ -210,7 +210,10 @@ if __name__ == "__main__":
     
 
     if hasattr(args, "strength"):
-        const_strength_list = [float(s) for s in args.strength.split(",") if s != ""]
+        # yaml may parse a bare `-0.3` as float; accept both str and number.
+        _s = args.strength
+        const_strength_list = ([float(_s)] if isinstance(_s, (int, float))
+                               else [float(s) for s in str(_s).split(",") if s != ""])
     else:
         logger.info("No strength provided, using default strength")
         const_strength_list = [0.0]

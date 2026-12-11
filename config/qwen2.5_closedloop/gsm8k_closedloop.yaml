@@ -7,7 +7,7 @@ batch_size: 8
 max_new_tokens: 2048
 file_rename: False
 prompt_column: problem
-strength: -0.3
+strength: "-0.3"
 controller:
   enabled: true
   online_expand: false

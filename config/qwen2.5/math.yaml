@@ -7,4 +7,4 @@ batch_size: 8
 max_new_tokens: 4096
 file_rename: False
 prompt_column: problem
-strength: -0.3
+strength: "-0.3"
