@@ -68,7 +68,8 @@ def test2_per_token_feedback_and_benign_retract():
     x = ids(n=1, T=4)
     m.generate(input_ids=x, max_new_tokens=12, do_sample=False)
     hist = m.model.layers[1].debug_coef_history
-    assert len(hist) >= 13, f"expected >=13 step records (prefill+12 decode), got {len(hist)}"
+    # 1 prefill record + 11 decode records (final token stops at EOS budget) >= 12
+    assert len(hist) >= 12, f"expected >=12 step records (prefill+decode), got {len(hist)}"
     assert len(set(round(h, 6) for h in hist)) > 1, f"coef never varied: {hist}"
     # Direct law check: craft h aligned (+r) vs anti-aligned (-r).
     from utils.closed_loop import refusal_projection, benign_residual, unit_rows
