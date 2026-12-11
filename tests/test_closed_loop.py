@@ -19,6 +19,9 @@ D, LAYERS = 64, 4
 
 
 def tiny_model(controller=None, subspace=None):
+    # Fixed seed per construction so two models share identical weights + Delta
+    # (test1 compares numerics across instances; random init would differ).
+    torch.manual_seed(1234)
     cfg = LlamaConfig(hidden_size=D, intermediate_size=128, num_hidden_layers=LAYERS,
                       num_attention_heads=4, num_key_value_heads=4, vocab_size=512,
                       max_position_embeddings=128)
