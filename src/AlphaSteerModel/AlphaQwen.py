@@ -243,8 +243,14 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                           if self.residual_layers is not None
                           and self.layer_idx in self.residual_layers else -1)
                     if _j >= 0:
-                        w = self.residual_probe_w[_j].to(device)
-                        tau = float(self.residual_tau[_j])
+                        # residual_tau may arrive as a 0-dim scalar tensor
+                        # per layer (Model-level slicing of a [nl] tensor
+                        # gives a scalar); handle both shapes.
+                        w = self.residual_probe_w[_j].to(device) \
+                            if torch.is_tensor(self.residual_probe_w) and self.residual_probe_w.dim() > 1 \
+                            else torch.as_tensor(self.residual_probe_w).reshape(-1).to(device)[_j]
+                        _tau_t = torch.as_tensor(self.residual_tau)
+                        tau = float(_tau_t.reshape(-1)[_j]) if _tau_t.numel() > 1 else float(_tau_t)
                         trig = (last_hidden.float() @ w) >= tau
                         self.debug_probe_trigger = [bool(x) for x in trig.tolist()]
                         if bool(trig.any()):
@@ -333,12 +339,8 @@ class AlphaQwen2Model(Qwen2Model):
                 trajectory_gamma=trajectory_gamma,
                 residual_matrix=(residual_matrix[layer_idx]
                                  if residual_matrix is not None else None),
-                residual_probe_w=(residual_probe_w[residual_layers.index(layer_idx)]
-                                  if residual_probe_w is not None and residual_layers is not None
-                                  and layer_idx in residual_layers else None),
-                residual_tau=(residual_tau[residual_layers.index(layer_idx)]
-                              if residual_tau is not None and residual_layers is not None
-                              and layer_idx in residual_layers else None),
+                residual_probe_w=residual_probe_w,
+                residual_tau=residual_tau,
                 residual_layers=residual_layers,
             )
             if torch.cuda.is_available():
