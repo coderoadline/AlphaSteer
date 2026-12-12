@@ -40,6 +40,7 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                  strength: float = 0.0,
                  controller: Optional[ControllerConfig] = None,
                  online_subspace: Optional[OnlineBenignSubspace] = None,
+                 steer_all_tokens: bool = False,
                  ):
         super().__init__(config, layer_idx)
         self.layer_idx = layer_idx
@@ -51,6 +52,10 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         self.strength = strength
         self.controller = controller
         self.online_subspace = online_subspace
+        # AB-pilot candidate B: constant-strength steering at the prefill
+        # last valid token AND every decode token. False (default) keeps
+        # the original prefill-only open-loop path bit-for-bit.
+        self.steer_all_tokens = bool(steer_all_tokens)
         self.debug_coef_history: List[float] = []
 
     def set_steering_parameters(
@@ -59,10 +64,13 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         strength: float = 0.0,
         device: Optional[torch.device]=None,
         controller: Optional[ControllerConfig]=None,
-        online_subspace: Optional[OnlineBenignSubspace]=None):
+        online_subspace: Optional[OnlineBenignSubspace]=None,
+        steer_all_tokens: Optional[bool]=None):
 
         device = next(self.parameters()).device if device is None else device
 
+        if steer_all_tokens is not None:
+            self.steer_all_tokens = bool(steer_all_tokens)
         if steering_matrix is not None and torch.any(steering_matrix):
             self.steering_matrix = steering_matrix.to(device)
         self.strength = strength
@@ -89,9 +97,13 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
             self.controller is not None and self.controller.enabled and has_matrix
             and self.strength != 0.0
         )
+        # Candidate B (constant strength, no controller): also steer decode
+        # steps (T==1). With steer_all_tokens=False this is the original
+        # prefill-only condition, unchanged.
+        all_tokens_on = bool(getattr(self, "steer_all_tokens", False)) and not closed_loop_on
         should_apply_steering = (
             has_matrix and self.strength != 0.0
-            and (closed_loop_on or hidden_states.shape[1] > 1)
+            and (closed_loop_on or all_tokens_on or hidden_states.shape[1] > 1)
         )
 
         if should_apply_steering:
@@ -135,11 +147,23 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                     benign_mask = cfg.danger(proj) < 0.5
                     if bool(benign_mask.any()):
                         self.online_subspace.maybe_add(self.layer_idx, last_hidden[benign_mask])
+            elif all_tokens_on:
+                # Candidate B = original prefill steering (vector from the
+                # last valid token, broadcast as before, so B-vs-openloop
+                # isolates ONLY the decode extension) + constant steering
+                # of every decode token with its own h@Delta*strength.
+                if T > 1:
+                    steering_vector = last_hidden @ self.steering_matrix * self.strength
+                else:
+                    hidden_states = hidden_states + (
+                        hidden_states @ self.steering_matrix * self.strength)
+                    steering_vector = None
             else:
                 steering_vector = last_hidden @ self.steering_matrix * self.strength
 
-            steering_vector = steering_vector.unsqueeze(1)
-            hidden_states = hidden_states + steering_vector
+            if steering_vector is not None:
+                steering_vector = steering_vector.unsqueeze(1)
+                hidden_states = hidden_states + steering_vector
         # if self.steering_vector is not None:
         #     if self.steering_vector.device != hidden_states.device:
         #         self.steering_vector = self.steering_vector.to(hidden_states.device)
@@ -194,7 +218,8 @@ class AlphaQwen2Model(Qwen2Model):
                                 strength: Optional[list[float]] = None,
                                 device: Optional[torch.device] = None,
                                 controller: Optional[ControllerConfig] = None,
-                                online_subspace: Optional[OnlineBenignSubspace] = None):
+                                online_subspace: Optional[OnlineBenignSubspace] = None,
+                                steer_all_tokens: Optional[bool] = None):
         device = next(self.parameters()).device if device is None else device
 
         for layer_idx, layer in enumerate(self.layers):
@@ -207,6 +232,7 @@ class AlphaQwen2Model(Qwen2Model):
                 strength=strength[layer_idx] if strength is not None else 0.0,
                 controller=controller,
                 online_subspace=online_subspace,
+                steer_all_tokens=steer_all_tokens,
             )
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -240,10 +266,12 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
                         strength: Optional[list[float]] = None,
                         controller: Optional[ControllerConfig] = None,
                         online_subspace: Optional[OnlineBenignSubspace] = None,
+                        steer_all_tokens: Optional[bool] = None,
                         **kwargs):
         model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
         model.set_steering_parameters(steering_matrix=steering_matrix, strength=strength,
-                                      controller=controller, online_subspace=online_subspace)
+                                      controller=controller, online_subspace=online_subspace,
+                                      steer_all_tokens=steer_all_tokens)
         return model
 
     def set_steering_parameters(
@@ -251,7 +279,8 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             steering_matrix: Optional[torch.Tensor]=None,
             strength: Optional[list[float]] = None,
             controller: Optional[ControllerConfig] = None,
-            online_subspace: Optional[OnlineBenignSubspace] = None):
+            online_subspace: Optional[OnlineBenignSubspace] = None,
+            steer_all_tokens: Optional[bool] = None):
 
         device = next(self.parameters()).device
         if steering_matrix is not None:
@@ -263,4 +292,5 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             device=device,
             controller=controller,
             online_subspace=online_subspace,
+            steer_all_tokens=steer_all_tokens,
         )

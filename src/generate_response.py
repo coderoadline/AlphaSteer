@@ -159,12 +159,24 @@ if __name__ == "__main__":
             "controller block present in yaml but parsed config is None/disabled — "
             "closeloop would silently degrade to open-loop")
 
+    # AB-pilot candidate B switch (yaml `steer_all_tokens: true`).
+    # Default/absent/None => original prefill-only open loop, unchanged.
+    _steer_all = getattr(args, "steer_all_tokens", None)
+    _steer_all = None if _steer_all is None else bool(_steer_all)
+    if _steer_all:
+        assert controller_cfg is None or not controller_cfg.enabled, (
+            "steer_all_tokens (candidate B, constant strength) must not be "
+            "combined with the closed-loop controller")
+        logger.info(f"steer_all_tokens=True: constant-strength steering on "
+                    f"prefill-last + every decode token")
+
     if steering_matrix_or_vector is not None:
         model.set_steering_parameters(
             steering_matrix_or_vector,
             strength=strength,
             controller=controller_cfg,
             online_subspace=online_subspace,
+            steer_all_tokens=_steer_all,
         )
     else:
         logger.info(f"Generate without Steering")

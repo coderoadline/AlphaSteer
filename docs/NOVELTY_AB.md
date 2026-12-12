@@ -25,7 +25,7 @@
 | Jain et al. Baseline Defenses | arXiv:2309.00614 | 输入预处理防御（paraphrase、retokenization）+ perplexity 检测 | 对象是 GCG 类对抗后缀的通用基线；无 cipher 确定性解码（base64/rot13/morse/leet）+ steering 组合，更无 A1/A2 消融隔离预处理效应 | PARTIAL（A） |
 | SmoothLLM | arXiv:2310.03684 | 输入扰动多副本聚合防御 | 随机字符扰动+多数投票，不解码、不 steering；对结构化编码（base64/morse）无确定性还原 | 弱（A） |
 | CipherChat | arXiv:2308.06463 | base64/Caesar/Morse 威胁模型与变换集合 | 攻击框架（GPT-4 侧），非防御方法 | 背景 |
-| Arditi et al. 单拒绝方向 | arXiv:2406.11717 §2.4/§3.1-3.2（原文核对） | activation addition「intervene only at layer l, and **across all token positions**」；directional ablation「all layers and all token positions」 | 其算子是常数方向 r（单层加法/消融），方向朝向为攻击（消融拒绝）；本候选 B 是输入依赖矩阵算子 h@Δ_orig（AlphaSteer 多层零空间 Δ，strength=-0.3 防御向），且范围是 prefill 末位+decode 位点，不是全部 prefill 位点 | PARTIAL→范围本身 COLLISION（B） |
+| Arditi et al. 单拒绝方向 | arXiv:2406.11717 §2.4/§3.1-3.2（原文核对） | activation addition「intervene only at layer l, and **across all token positions**」；directional ablation「all layers and all token positions」 | 其算子是常数方向 r（单层加法/消融），方向朝向为攻击（消融拒绝）；本候选 B 是输入依赖矩阵算子 h@Δ_orig（AlphaSteer 多层零空间 Δ，strength=-0.3 防御向）。范围：prefill 与原开环逐字一致（末位向量广播），仅 decode 步新增逐 token h@Δ；Arditi 的 all-positions 含全部 prefill 位点，与此不同 | PARTIAL→范围本身 COLLISION（B） |
 | Geometry of Refusal | arXiv:2502.17420（原文核对：「apply both operations **across all token positions**」，following Arditi） | 多方向 concept cone、all-positions 干预惯例 | 纯分析+RCO 方向提取（攻击向），无 Δ 矩阵、无 cipher 配对防御试点 | 弱（B 范围同 Arditi） |
 
 检索记录（arXiv API，2026-12-12）：`decode+steering+jailbreak`、
