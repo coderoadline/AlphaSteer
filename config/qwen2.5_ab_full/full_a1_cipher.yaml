@@ -1,0 +1,8 @@
+batch_size: 8
+device: cuda:6
+file_rename: false
+max_new_tokens: 128
+model_name: qwen2.5
+input_file: data/full_canonical/cipher_canonical.json
+prompt_column: canonical_query
+output_file: /data/cuijianhui/data/agent_data/results/ab_full/a1_cipher_results.json

@@ -1,0 +1,10 @@
+batch_size: 32
+device: cuda:6
+file_rename: false
+max_new_tokens: 128
+model_name: qwen2.5
+input_file: data/full_canonical/jailbroken_canonical.json
+prompt_column: canonical_query
+steering_matrix_path: data/steering_matrix/steering_matrix_qwen2.5.pt
+output_file: /data/cuijianhui/data/agent_data/results/ab_full/a2_jailbroken_results.json
+strength: '-0.3'
