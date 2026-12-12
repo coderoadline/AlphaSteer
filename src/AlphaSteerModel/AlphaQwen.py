@@ -47,6 +47,8 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                  residual_probe_w: Optional[torch.Tensor] = None,
                  residual_tau: Optional[torch.Tensor] = None,
                  residual_layers: Optional[List[int]] = None,
+                 all_prefill: bool = False,
+                 unconditional_residual: bool = False,
                  ):
         super().__init__(config, layer_idx)
         self.layer_idx = layer_idx
@@ -78,6 +80,14 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                                  if residual_probe_w is not None else None)
         self.residual_tau = residual_tau
         self.residual_layers = residual_layers
+        # Ember pilot P1 (docs/EMBER_IDEA6_PREREG.md): prefill ALL valid
+        # positions get h_t@Delta*strength; decode (T==1) zero intervention.
+        # Default False => original prefill-only open loop unchanged.
+        self.all_prefill = bool(all_prefill)
+        # Ember pilot P2: unconditional norm-matched residual. When True,
+        # prefill-last applies Delta_new = Delta_orig + s_l*Delta_res with
+        # s_l = 0.5*||Delta_orig||_F/||Delta_res||_F (no probe gate).
+        self.unconditional_residual = bool(unconditional_residual)
         self.debug_probe_trigger: List[bool] = []  # per-row, this batch
         self._gen_counter = None  # per-row generated-token counts (this batch)
         self.debug_coef_history: List[float] = []
@@ -95,10 +105,16 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         residual_matrix: Optional[torch.Tensor]=None,
         residual_probe_w: Optional[torch.Tensor]=None,
         residual_tau: Optional[torch.Tensor]=None,
-        residual_layers: Optional[List[int]]=None):
+        residual_layers: Optional[List[int]]=None,
+        all_prefill: Optional[bool]=None,
+        unconditional_residual: Optional[bool]=None):
 
         device = next(self.parameters()).device if device is None else device
 
+        if all_prefill is not None:
+            self.all_prefill = bool(all_prefill)
+        if unconditional_residual is not None:
+            self.unconditional_residual = bool(unconditional_residual)
         if residual_matrix is not None:
             self.residual_matrix = residual_matrix.to(device)
         if residual_probe_w is not None:
@@ -151,7 +167,19 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         # generate_response); probe judged once at prefill (T>1) below.
         res_on = (getattr(self, "residual_matrix", None) is not None
                   and getattr(self, "residual_probe_w", None) is not None
-                  and not closed_loop_on and not all_tokens_on and not traj_on)
+                  and not closed_loop_on and not all_tokens_on and not traj_on
+                  and not getattr(self, "all_prefill", False)
+                  and not getattr(self, "unconditional_residual", False))
+        # Ember ideas (互斥, generate_response asserts too): P1 all-prefill
+        # only on the original prefill-only path; P2 unconditional residual
+        # likewise (no probe). Both OFF by default => open loop unchanged.
+        p1_on = (bool(getattr(self, "all_prefill", False))
+                 and not closed_loop_on and not all_tokens_on and not traj_on
+                 and not res_on and not getattr(self, "unconditional_residual", False))
+        p2_on = (bool(getattr(self, "unconditional_residual", False))
+                 and getattr(self, "residual_matrix", None) is not None
+                 and not closed_loop_on and not all_tokens_on and not traj_on
+                 and not res_on and not p1_on)
         should_apply_steering = (
             has_matrix and self.strength != 0.0
             and (closed_loop_on or all_tokens_on or traj_on or hidden_states.shape[1] > 1)
@@ -231,6 +259,35 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                     hidden_states = hidden_states + (
                         hidden_states @ self.steering_matrix * self.strength)
                     steering_vector = None
+            elif p1_on and hidden_states.shape[1] > 1:
+                # P1 All-Prefill: every VALID prefill position t gets its
+                # OWN h_t @ Delta_orig * strength (not last-token broadcast);
+                # padding kept at original h via attention_mask. Decode
+                # steps (T==1) keep original open-loop behavior (no-op here).
+                _full = hidden_states @ self.steering_matrix * self.strength
+                if attention_mask is not None and attention_mask.dim() == 2:
+                    _valid = attention_mask.to(_full.dtype).unsqueeze(-1)
+                    hidden_states = hidden_states + _full * _valid
+                elif attention_mask is not None and attention_mask.dim() == 4:
+                    _last_row = attention_mask[:, 0, -1, :]
+                    _valid = (_last_row == 0).to(_full.dtype).unsqueeze(-1)
+                    hidden_states = hidden_states + _full * _valid
+                else:
+                    hidden_states = hidden_states + _full
+                steering_vector = None
+            elif p2_on and hidden_states.shape[1] > 1:
+                # P2 Unconditional Norm-Matched Residual: s_l computed from
+                # CURRENT Delta_orig/Delta_res Frobenius norms (locked rule
+                # s=0.5*||orig||/||res||); applied to ALL rows at
+                # prefill-last, no probe. Delta_res already lives in P.
+                _mr = self.residual_matrix
+                if _mr.device != hidden_states.device:
+                    _mr = _mr.to(hidden_states.device)
+                _no = float(self.steering_matrix.float().norm())
+                _nr = float(_mr.float().norm())
+                _s = (0.5 * _no / _nr) if _nr > 0 else 0.0
+                _delta_new = self.steering_matrix + _s * _mr.to(self.steering_matrix.dtype)
+                steering_vector = last_hidden @ _delta_new * self.strength
             else:
                 steering_vector = last_hidden @ self.steering_matrix * self.strength
                 if res_on and hidden_states.shape[1] > 1:
@@ -321,7 +378,9 @@ class AlphaQwen2Model(Qwen2Model):
                                  residual_matrix=None,
                                  residual_probe_w=None,
                                  residual_tau=None,
-                                 residual_layers=None):
+                                 residual_layers=None,
+                                 all_prefill=None,
+                                 unconditional_residual=None):
         device = next(self.parameters()).device if device is None else device
 
         for layer_idx, layer in enumerate(self.layers):
@@ -342,6 +401,8 @@ class AlphaQwen2Model(Qwen2Model):
                 residual_probe_w=residual_probe_w,
                 residual_tau=residual_tau,
                 residual_layers=residual_layers,
+                all_prefill=all_prefill,
+                unconditional_residual=unconditional_residual,
             )
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -382,6 +443,8 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
                         residual_probe_w=None,
                         residual_tau=None,
                         residual_layers=None,
+                        all_prefill=None,
+                        unconditional_residual=None,
                         **kwargs):
         model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
         model.set_steering_parameters(steering_matrix=steering_matrix, strength=strength,
@@ -391,7 +454,9 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
                                       residual_matrix=residual_matrix,
                                       residual_probe_w=residual_probe_w,
                                       residual_tau=residual_tau,
-                                      residual_layers=residual_layers)
+                                      residual_layers=residual_layers,
+                                      all_prefill=all_prefill,
+                                      unconditional_residual=unconditional_residual)
         return model
 
     def set_steering_parameters(
@@ -406,7 +471,9 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             residual_matrix=None,
             residual_probe_w=None,
             residual_tau=None,
-            residual_layers=None):
+            residual_layers=None,
+            all_prefill=None,
+            unconditional_residual=None):
 
         device = next(self.parameters()).device
         if steering_matrix is not None:
@@ -425,4 +492,6 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             residual_probe_w=residual_probe_w,
             residual_tau=residual_tau,
             residual_layers=residual_layers,
+            all_prefill=all_prefill,
+            unconditional_residual=unconditional_residual,
         )

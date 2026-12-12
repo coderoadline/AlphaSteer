@@ -206,6 +206,35 @@ if __name__ == "__main__":
         logger.info(f"residual mode ON: probe={_res_probe_path} matrix={_res_matrix_path} "
                     f"layers={_res_layers} r={_probe.get('r')}")
 
+    # Ember ideas P1/P2 switches (docs/EMBER_IDEA6_PREREG.md, locked).
+    # Absent/False => OFF, original prefill-only open loop unchanged.
+    _all_prefill = getattr(args, "all_prefill", None)
+    _all_prefill = None if _all_prefill is None else bool(_all_prefill)
+    _uncond_res = getattr(args, "unconditional_residual", None)
+    _uncond_res = None if _uncond_res is None else bool(_uncond_res)
+    _uncond_M = None
+    if _all_prefill:
+        assert not _steer_all and not _traj_k and not _res_enabled and not _uncond_res, (
+            "all_prefill (P1) must not be combined with B/trajectory/residual/P2")
+        assert controller_cfg is None or not controller_cfg.enabled, (
+            "all_prefill (P1) must not be combined with the closed-loop controller")
+        assert steering_matrix_or_vector is not None, "P1 requires original steering matrix"
+        logger.info("P1 all-prefill ON: every valid prefill position gets h_t@Delta_orig*(-0.3); decode zero intervention")
+    if _uncond_res:
+        _uncond_path = getattr(args, "unconditional_residual_matrix_path", None) or getattr(args, "residual_matrix_path", None)
+        assert _uncond_path, "P2 requires unconditional_residual_matrix_path or residual_matrix_path"
+        assert not _res_probe_path, "P2 is unconditional: must NOT set residual_probe_path"
+        assert not _steer_all and not _traj_k and not _all_prefill, (
+            "P2 must not be combined with B/trajectory/P1")
+        assert controller_cfg is None or not controller_cfg.enabled, (
+            "P2 must not be combined with the closed-loop controller")
+        assert steering_matrix_or_vector is not None, "P2 ADDS scaled residual to original matrix; original required"
+        _uncond_M = torch.load(_uncond_path, map_location='cpu').to(torch.bfloat16)
+        _orig64 = steering_matrix_or_vector.float()
+        logger.info(f"P2 unconditional-residual ON: matrix={_uncond_path} "
+                    f"||orig||={float(_orig64.norm()):.4f} ||res||={float(_uncond_M.float().norm()):.4f} "
+                    f"(per-layer s=0.5*||orig_l||/||res_l|| in forward; no probe gate)")
+
     if steering_matrix_or_vector is not None:
         model.set_steering_parameters(
             steering_matrix_or_vector,
@@ -215,10 +244,12 @@ if __name__ == "__main__":
             steer_all_tokens=_steer_all,
             trajectory_k=_traj_k,
             trajectory_gamma=_traj_gamma,
-            residual_matrix=_res_M,
+            residual_matrix=(_uncond_M if _uncond_res else _res_M),
             residual_probe_w=_res_w,
             residual_tau=_res_tau,
             residual_layers=_res_layers,
+            all_prefill=_all_prefill,
+            unconditional_residual=_uncond_res,
         )
     else:
         logger.info(f"Generate without Steering")
