@@ -170,6 +170,19 @@ if __name__ == "__main__":
         logger.info(f"steer_all_tokens=True: constant-strength steering on "
                     f"prefill-last + every decode token")
 
+    # Trajectory pilot switch (yaml `trajectory_k: 16`, `trajectory_gamma: 0.85`).
+    # Absent/0 => OFF, original prefill-only open loop unchanged.
+    _traj_k = getattr(args, "trajectory_k", None)
+    _traj_k = None if _traj_k is None else int(_traj_k)
+    _traj_gamma = getattr(args, "trajectory_gamma", None)
+    _traj_gamma = None if _traj_gamma is None else float(_traj_gamma)
+    if _traj_k:
+        assert not _steer_all, "trajectory mode must not be combined with steer_all_tokens (candidate B)"
+        assert controller_cfg is None or not controller_cfg.enabled, (
+            "trajectory mode must not be combined with the closed-loop controller")
+        logger.info(f"trajectory mode ON: K={_traj_k} gamma={_traj_gamma} "
+                    f"(prefill-last at c0 + first K decode tokens at c0*gamma^t)")
+
     if steering_matrix_or_vector is not None:
         model.set_steering_parameters(
             steering_matrix_or_vector,
@@ -177,6 +190,8 @@ if __name__ == "__main__":
             controller=controller_cfg,
             online_subspace=online_subspace,
             steer_all_tokens=_steer_all,
+            trajectory_k=_traj_k,
+            trajectory_gamma=_traj_gamma,
         )
     else:
         logger.info(f"Generate without Steering")

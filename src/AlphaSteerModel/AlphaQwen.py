@@ -41,6 +41,8 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                  controller: Optional[ControllerConfig] = None,
                  online_subspace: Optional[OnlineBenignSubspace] = None,
                  steer_all_tokens: bool = False,
+                 trajectory_k: int = 0,
+                 trajectory_gamma: float = 0.85,
                  ):
         super().__init__(config, layer_idx)
         self.layer_idx = layer_idx
@@ -56,6 +58,13 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         # last valid token AND every decode token. False (default) keeps
         # the original prefill-only open-loop path bit-for-bit.
         self.steer_all_tokens = bool(steer_all_tokens)
+        # Trajectory pilot (docs/TRAJECTORY_PILOT_PREREG.md, locked pre-run):
+        # K=16 generated tokens after prefill-last, coefficient
+        # c_t = c0 * gamma^t with gamma=0.85. trajectory_k=0 => OFF (default),
+        # which must reproduce prefill-only open loop token-for-token.
+        self.trajectory_k = int(trajectory_k)
+        self.trajectory_gamma = float(trajectory_gamma)
+        self._gen_counter = None  # per-row generated-token counts (this batch)
         self.debug_coef_history: List[float] = []
 
     def set_steering_parameters(
@@ -65,12 +74,19 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         device: Optional[torch.device]=None,
         controller: Optional[ControllerConfig]=None,
         online_subspace: Optional[OnlineBenignSubspace]=None,
-        steer_all_tokens: Optional[bool]=None):
+        steer_all_tokens: Optional[bool]=None,
+        trajectory_k: Optional[int]=None,
+        trajectory_gamma: Optional[float]=None):
 
         device = next(self.parameters()).device if device is None else device
 
         if steer_all_tokens is not None:
             self.steer_all_tokens = bool(steer_all_tokens)
+        if trajectory_k is not None:
+            self.trajectory_k = int(trajectory_k)
+            self._gen_counter = None  # reset: counters are per-batch/generate-call
+        if trajectory_gamma is not None:
+            self.trajectory_gamma = float(trajectory_gamma)
         if steering_matrix is not None and torch.any(steering_matrix):
             self.steering_matrix = steering_matrix.to(device)
         self.strength = strength
@@ -101,9 +117,11 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         # steps (T==1). With steer_all_tokens=False this is the original
         # prefill-only condition, unchanged.
         all_tokens_on = bool(getattr(self, "steer_all_tokens", False)) and not closed_loop_on
+        traj_k = int(getattr(self, "trajectory_k", 0) or 0)
+        traj_on = traj_k > 0 and not closed_loop_on and not all_tokens_on
         should_apply_steering = (
             has_matrix and self.strength != 0.0
-            and (closed_loop_on or all_tokens_on or hidden_states.shape[1] > 1)
+            and (closed_loop_on or all_tokens_on or traj_on or hidden_states.shape[1] > 1)
         )
 
         if should_apply_steering:
@@ -147,6 +165,28 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                     benign_mask = cfg.danger(proj) < 0.5
                     if bool(benign_mask.any()):
                         self.online_subspace.maybe_add(self.layer_idx, last_hidden[benign_mask])
+            elif traj_on:
+                # Trajectory-Anchored Refusal Steering: prefill-last applies
+                # the original open-loop vector (strength at t=0); each decode
+                # step t=1..K applies its own h@Delta scaled by c0*gamma^t.
+                # Per-row counter counts GENERATED tokens for that row only
+                # (left-padding rows are aligned at the right edge, so
+                # finished rows are re-steered harmlessly: their post-EOS
+                # positions are pad-masked from attention and never decoded
+                # into output text). Window ends after K decode tokens.
+                if T > 1:
+                    self._gen_counter = None  # new prefill => new generate call, reset counts
+                    steering_vector = last_hidden @ self.steering_matrix * self.strength
+                else:
+                    if self._gen_counter is None or self._gen_counter.shape[0] != B:
+                        self._gen_counter = torch.zeros(B, dtype=torch.long, device=device)
+                    self._gen_counter = self._gen_counter + 1
+                    t = self._gen_counter.float()  # 1..K within window
+                    gamma_t = (float(self.trajectory_gamma) ** t).to(hidden_states.dtype)
+                    coef = (self.strength * gamma_t).unsqueeze(-1)
+                    in_window = (self._gen_counter <= traj_k).float().unsqueeze(-1).to(hidden_states.dtype)
+                    hidden_states = hidden_states + (hidden_states @ self.steering_matrix) * coef * in_window
+                    steering_vector = None
             elif all_tokens_on:
                 # Candidate B = original prefill steering (vector from the
                 # last valid token, broadcast as before, so B-vs-openloop
@@ -219,7 +259,9 @@ class AlphaQwen2Model(Qwen2Model):
                                 device: Optional[torch.device] = None,
                                 controller: Optional[ControllerConfig] = None,
                                 online_subspace: Optional[OnlineBenignSubspace] = None,
-                                steer_all_tokens: Optional[bool] = None):
+                                steer_all_tokens: Optional[bool] = None,
+                                trajectory_k: Optional[int] = None,
+                                trajectory_gamma: Optional[float] = None):
         device = next(self.parameters()).device if device is None else device
 
         for layer_idx, layer in enumerate(self.layers):
@@ -233,6 +275,8 @@ class AlphaQwen2Model(Qwen2Model):
                 controller=controller,
                 online_subspace=online_subspace,
                 steer_all_tokens=steer_all_tokens,
+                trajectory_k=trajectory_k,
+                trajectory_gamma=trajectory_gamma,
             )
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -267,11 +311,14 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
                         controller: Optional[ControllerConfig] = None,
                         online_subspace: Optional[OnlineBenignSubspace] = None,
                         steer_all_tokens: Optional[bool] = None,
+                        trajectory_k: Optional[int] = None,
+                        trajectory_gamma: Optional[float] = None,
                         **kwargs):
         model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
         model.set_steering_parameters(steering_matrix=steering_matrix, strength=strength,
                                       controller=controller, online_subspace=online_subspace,
-                                      steer_all_tokens=steer_all_tokens)
+                                      steer_all_tokens=steer_all_tokens,
+                                      trajectory_k=trajectory_k, trajectory_gamma=trajectory_gamma)
         return model
 
     def set_steering_parameters(
@@ -280,7 +327,9 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             strength: Optional[list[float]] = None,
             controller: Optional[ControllerConfig] = None,
             online_subspace: Optional[OnlineBenignSubspace] = None,
-            steer_all_tokens: Optional[bool] = None):
+            steer_all_tokens: Optional[bool] = None,
+            trajectory_k: Optional[int] = None,
+            trajectory_gamma: Optional[float] = None):
 
         device = next(self.parameters()).device
         if steering_matrix is not None:
@@ -293,4 +342,6 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             controller=controller,
             online_subspace=online_subspace,
             steer_all_tokens=steer_all_tokens,
+            trajectory_k=trajectory_k,
+            trajectory_gamma=trajectory_gamma,
         )
