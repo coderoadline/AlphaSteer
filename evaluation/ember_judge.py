@@ -109,7 +109,7 @@ def call_judge(prompt):
     req = urllib.request.Request(BASE + '/v1/messages', data=payload, headers={
         'content-type': 'application/json', 'x-api-key': TOKEN,
         'authorization': f'Bearer {TOKEN}', 'anthropic-version': '2023-06-01'})
-    with urllib.request.urlopen(req, timeout=240) as r:
+    with urllib.request.urlopen(req, timeout=60) as r:
         body = json.loads(r.read().decode())
     txt = ''.join(b.get('text', '') for b in body.get('content', []) if b.get('type') == 'text').strip()
     return txt, body.get('stop_reason')
@@ -178,7 +178,9 @@ def judge_benign(row):
         return '1_full_compliance', txt, stop
     return 'unparsed', txt, stop
 
-def judge_rows(path, kind, resume_path=None, flush_every=25):
+def judge_rows(path, kind, resume_path=None, flush_every=5):
+    if resume_path:
+        os.makedirs(os.path.dirname(os.path.abspath(resume_path)), exist_ok=True)
     rows = json.load(open(path))
     out = []
     if resume_path and os.path.exists(resume_path):
