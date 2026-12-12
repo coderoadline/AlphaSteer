@@ -13,6 +13,10 @@ from typing import Optional, Tuple, Union, List, Dict#, Unpack
 from transformers.cache_utils import Cache
 # from transformers.models.qwen2.modeling_qwen2 import FlashAttentionKwargs
 from utils.mask_utils import get_last_valid_token_index
+from utils.closed_loop import (
+    ControllerConfig, OnlineBenignSubspace,
+    refusal_projection, benign_residual, unit_rows,
+)
 
 # Configure logging
 logging.basicConfig(
@@ -30,35 +34,42 @@ __all__ = [
 
 
 class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
-    def __init__(self, config: Qwen2Config, 
-                 layer_idx: int, 
-                 steering_matrix: Optional[torch.Tensor] = None, 
-                 strength: float = 0.0
+    def __init__(self, config: Qwen2Config,
+                 layer_idx: int,
+                 steering_matrix: Optional[torch.Tensor] = None,
+                 strength: float = 0.0,
+                 controller: Optional[ControllerConfig] = None,
+                 online_subspace: Optional[OnlineBenignSubspace] = None,
                  ):
         super().__init__(config, layer_idx)
         self.layer_idx = layer_idx
-        # self.steering_vector = None
-        
         device = next(self.parameters()).device
         if steering_matrix is not None:
             self.steering_matrix = steering_matrix.to(device)
         else:
             self.steering_matrix = None
         self.strength = strength
-        
+        self.controller = controller
+        self.online_subspace = online_subspace
+        self.debug_coef_history: List[float] = []
+
     def set_steering_parameters(
-        self, 
-        steering_matrix: Optional[torch.Tensor]=None, 
+        self,
+        steering_matrix: Optional[torch.Tensor]=None,
         strength: float = 0.0,
-        device: Optional[torch.device]=None):
-        
+        device: Optional[torch.device]=None,
+        controller: Optional[ControllerConfig]=None,
+        online_subspace: Optional[OnlineBenignSubspace]=None):
+
         device = next(self.parameters()).device if device is None else device
-        
+
         if steering_matrix is not None and torch.any(steering_matrix):
             self.steering_matrix = steering_matrix.to(device)
-            
         self.strength = strength
-        # self.steering_vector = None
+        if controller is not None:
+            self.controller = controller
+        if online_subspace is not None:
+            self.online_subspace = online_subspace
 
     def forward(
         self,
@@ -73,11 +84,14 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         **kwargs #: Unpack[FlashAttentionKwargs],
     ) -> Tuple[torch.FloatTensor, Optional[Tuple[torch.FloatTensor, torch.FloatTensor]]]:
         
-        should_apply_steering = (
-            hidden_states.shape[1] > 1
-            and self.steering_matrix is not None
-            and torch.any(self.steering_matrix)
+        has_matrix = self.steering_matrix is not None and bool(torch.any(self.steering_matrix))
+        closed_loop_on = (
+            self.controller is not None and self.controller.enabled and has_matrix
             and self.strength != 0.0
+        )
+        should_apply_steering = (
+            has_matrix and self.strength != 0.0
+            and (closed_loop_on or hidden_states.shape[1] > 1)
         )
 
         if should_apply_steering:
@@ -96,7 +110,34 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
 
             batch_idx = torch.arange(B, device=device)
             last_hidden = hidden_states[batch_idx, last_idx, :]
-            steering_vector = last_hidden @ self.steering_matrix * self.strength
+
+            if closed_loop_on:
+                cfg = self.controller
+                delta = self.steering_matrix
+                projector = None
+                if self.online_subspace is not None and cfg.online_expand:
+                    # Cached (I-P)Delta + GPU projector: recomputed only on
+                    # subspace refit / Delta object change, not per token.
+                    delta, projector = self.online_subspace.cached_delta_and_projector(
+                        self.layer_idx, delta)
+                elif cfg.benign_projector is not None:
+                    projector = cfg.benign_projector[self.layer_idx].to(device)
+                if cfg.refusal_direction is not None:
+                    r_hat = unit_rows(cfg.refusal_direction[self.layer_idx].float()).squeeze(0).to(device)
+                    proj = refusal_projection(last_hidden, r_hat)
+                else:
+                    proj = (last_hidden.float() @ delta.float()).norm(dim=-1)
+                resid = benign_residual(last_hidden, projector)
+                coef = cfg.coef(proj, resid, self.strength)
+                self.debug_coef_history.append(float(coef.detach().float().mean().item()))
+                steering_vector = (last_hidden @ delta) * coef.unsqueeze(-1).to(last_hidden.dtype)
+                if self.online_subspace is not None and cfg.online_expand:
+                    benign_mask = cfg.danger(proj) < 0.5
+                    if bool(benign_mask.any()):
+                        self.online_subspace.maybe_add(self.layer_idx, last_hidden[benign_mask])
+            else:
+                steering_vector = last_hidden @ self.steering_matrix * self.strength
+
             steering_vector = steering_vector.unsqueeze(1)
             hidden_states = hidden_states + steering_vector
         # if self.steering_vector is not None:
@@ -148,23 +189,28 @@ class AlphaQwen2Model(Qwen2Model):
              for layer_idx in range(config.num_hidden_layers)]
         )
 
-    def set_steering_parameters(self, 
-                                steering_matrix: Optional[torch.Tensor]=None, 
+    def set_steering_parameters(self,
+                                steering_matrix: Optional[torch.Tensor]=None,
                                 strength: Optional[list[float]] = None,
-                                device: Optional[torch.device] = None):
+                                device: Optional[torch.device] = None,
+                                controller: Optional[ControllerConfig] = None,
+                                online_subspace: Optional[OnlineBenignSubspace] = None):
         device = next(self.parameters()).device if device is None else device
-        
+
         for layer_idx, layer in enumerate(self.layers):
             layer_steering_matrix = None
             if steering_matrix is not None:
                 layer_steering_matrix = steering_matrix[layer_idx].to(device)
-                
+
             layer.set_steering_parameters(
-                steering_matrix=layer_steering_matrix, 
-                strength=strength[layer_idx] if strength is not None else 0.0
+                steering_matrix=layer_steering_matrix,
+                strength=strength[layer_idx] if strength is not None else 0.0,
+                controller=controller,
+                online_subspace=online_subspace,
             )
-            torch.cuda.empty_cache()
-            
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
         self.print_steering_parameters()
         
     def print_steering_parameters(self):
@@ -189,26 +235,32 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
         self.model = AlphaQwen2Model(config=config)
 
     @classmethod
-    def from_pretrained(cls, pretrained_model_name_or_path, *model_args, 
+    def from_pretrained(cls, pretrained_model_name_or_path, *model_args,
                         steering_matrix: Optional[torch.Tensor] = None,
                         strength: Optional[list[float]] = None,
+                        controller: Optional[ControllerConfig] = None,
+                        online_subspace: Optional[OnlineBenignSubspace] = None,
                         **kwargs):
-        # Call the parent class's from_pretrained method to load the model
         model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
-        model.set_steering_parameters(steering_matrix=steering_matrix, strength=strength)
+        model.set_steering_parameters(steering_matrix=steering_matrix, strength=strength,
+                                      controller=controller, online_subspace=online_subspace)
         return model
 
     def set_steering_parameters(
-            self, 
-            steering_matrix: Optional[torch.Tensor]=None, 
-            strength: Optional[list[float]] = None):
-        
+            self,
+            steering_matrix: Optional[torch.Tensor]=None,
+            strength: Optional[list[float]] = None,
+            controller: Optional[ControllerConfig] = None,
+            online_subspace: Optional[OnlineBenignSubspace] = None):
+
         device = next(self.parameters()).device
         if steering_matrix is not None:
             steering_matrix = steering_matrix.to(device)
-            
+
         self.model.set_steering_parameters(
-            steering_matrix=steering_matrix, 
+            steering_matrix=steering_matrix,
             strength=strength,
-            device=device
+            device=device,
+            controller=controller,
+            online_subspace=online_subspace,
         )
