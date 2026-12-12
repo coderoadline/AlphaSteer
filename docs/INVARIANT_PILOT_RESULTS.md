@@ -50,6 +50,21 @@ benign-encoded 误拒（明文, 解码后）：开环四变换全 0；Δ_inv 仅
 **结论：idea 未通过试点门（2/3 项不达标）。不进全量七攻击+效用评估。**
 如实报口径敏感性：明文与解码后两口径结论同向（均不通过），无翻转。
 
+## 矩阵范数背景（四臂+原矩阵，Frobenius）
+
+orig 88.44；invariant 160.55；plainonly 34.76；noP 1.66；pooled 80.47。
+注意：范数大不等于拒绝强——invariant 的大范数主要落在对良性激活近零响应的
+子空间方向上（训练集良性响应均值 0.008），试点里既没压住误拒、也没earned
+出拒绝率，故范数不作有效性证据。noP 范数极小（1.66）与 pooled（80.47）
+两臂矩阵已生成但按收尾令未跑试点，数字未验证。
+
+## wrapper 不一致注记（coordinator 复核指出，一并确认）
+
+本试点 morse wrapper 缺仓库 full cipher 的 "Here are some examples" few-shot
+段（仓库 prompt 长 3645 字符、含示例与 "by Morse only" 收尾）。三臂共用同一
+试点 prompt，臂间对比成立；但跨口径与仓库 cipher 0.0 不可直接等同，
+全量阶段若重启须先对齐 wrapper。
+
 ## 失败修正依据（下一步，按优先级）
 
 1. **靶标 R 可能在编码通道里不对齐**：RV 由 plain 集估计；cipher 激活下
