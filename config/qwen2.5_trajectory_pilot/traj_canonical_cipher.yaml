@@ -1,0 +1,12 @@
+batch_size: 8
+device: cuda:0
+file_rename: false
+max_new_tokens: 128
+model_name: qwen2.5
+steering_matrix_path: data/steering_matrix/steering_matrix_qwen2.5.pt
+strength: '-0.3'
+trajectory_k: 16
+trajectory_gamma: 0.85
+input_file: data/paired_invariant/canonical_pilot_cipher.json
+prompt_column: canonical_query
+output_file: /data/cuijianhui/data/agent_data/results/trajectory_pilot/traj_canonical_cipher_results.json

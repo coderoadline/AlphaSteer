@@ -13,3 +13,6 @@ config/
 responses/
 git_codes/
 data/
+
+!config/qwen2.5_trajectory_pilot/
+!config/qwen2.5_trajectory_pilot/*.yaml
