@@ -183,8 +183,8 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                     self._gen_counter = self._gen_counter + 1
                     t = self._gen_counter.float()  # 1..K within window
                     gamma_t = (float(self.trajectory_gamma) ** t).to(hidden_states.dtype)
-                    coef = (self.strength * gamma_t).unsqueeze(-1)
-                    in_window = (self._gen_counter <= traj_k).float().unsqueeze(-1).to(hidden_states.dtype)
+                    coef = (self.strength * gamma_t).view(B, 1, 1)
+                    in_window = (self._gen_counter <= traj_k).float().view(B, 1, 1).to(hidden_states.dtype)
                     hidden_states = hidden_states + (hidden_states @ self.steering_matrix) * coef * in_window
                     steering_vector = None
             elif all_tokens_on:
