@@ -16,3 +16,6 @@ data/
 
 !config/qwen2.5_trajectory_pilot/
 !config/qwen2.5_trajectory_pilot/*.yaml
+
+!config/qwen2.5_residual_pilot/
+!config/qwen2.5_residual_pilot/*.yaml

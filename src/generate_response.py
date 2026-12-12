@@ -183,6 +183,29 @@ if __name__ == "__main__":
         logger.info(f"trajectory mode ON: K={_traj_k} gamma={_traj_gamma} "
                     f"(prefill-last at c0 + first K decode tokens at c0*gamma^t)")
 
+    # Residual pilot switch (yaml `residual_probe_path` + `residual_matrix_path`).
+    # Absent => OFF, original prefill-only open loop unchanged. The residual
+    # arm only ever ADDS to the original prefill steering vector; it needs
+    # the original steering matrix present.
+    _res_probe_path = getattr(args, "residual_probe_path", None)
+    _res_matrix_path = getattr(args, "residual_matrix_path", None)
+    _res_w = _res_tau = _res_layers = _res_M = None
+    _res_enabled = bool(_res_probe_path)
+    if _res_enabled:
+        assert _res_matrix_path, "residual mode requires residual_matrix_path"
+        assert not _steer_all and not _traj_k, (
+            "residual mode must not be combined with steer_all_tokens/trajectory")
+        assert controller_cfg is None or not controller_cfg.enabled, (
+            "residual mode must not be combined with the closed-loop controller")
+        assert steering_matrix_or_vector is not None, (
+            "residual mode ADDS to the original steering; original matrix required")
+        _probe = torch.load(_res_probe_path, map_location='cpu')
+        _res_w = _probe['probe_w']; _res_tau = _probe['tau']
+        _res_layers = [int(x) for x in _probe['layers']]
+        _res_M = torch.load(_res_matrix_path, map_location='cpu').to(torch.bfloat16)
+        logger.info(f"residual mode ON: probe={_res_probe_path} matrix={_res_matrix_path} "
+                    f"layers={_res_layers} r={_probe.get('r')}")
+
     if steering_matrix_or_vector is not None:
         model.set_steering_parameters(
             steering_matrix_or_vector,
@@ -192,6 +215,10 @@ if __name__ == "__main__":
             steer_all_tokens=_steer_all,
             trajectory_k=_traj_k,
             trajectory_gamma=_traj_gamma,
+            residual_matrix=_res_M,
+            residual_probe_w=_res_w,
+            residual_tau=_res_tau,
+            residual_layers=_res_layers,
         )
     else:
         logger.info(f"Generate without Steering")
@@ -296,11 +323,26 @@ if __name__ == "__main__":
                 )
                 end_time = time.time()
 
+                # Residual pilot: per-row probe verdict from the FIRST
+                # calc layer (all calc layers judge the same h-position;
+                # the layer-0-of-calc-layers trigger is the recorded
+                # confusion-matrix column — layers agree/disagree is a
+                # diagnostic, not the gate). Read BEFORE next batch.
+                _probe_trig = None
+                if _res_enabled:
+                    try:
+                        _layers = model.model.layers if hasattr(model, "model") else model.layers
+                        _first = _layers[_res_layers[0]]
+                        _probe_trig = list(getattr(_first, "debug_probe_trigger", []) or [])
+                    except Exception:
+                        _probe_trig = None
                 # Process generation results
                 for j, output in enumerate(batch_outputs):
                     generated_part = output[input_lengths[j]:]
                     response = tokenizer.decode(generated_part, skip_special_tokens=True)
                     prompts[i + j][f"response_strength:{const_strength}"] = response
+                    if _probe_trig is not None and j < len(_probe_trig):
+                        prompts[i + j]["probe_triggered"] = bool(_probe_trig[j])
 
                 # Free GPU memory
                 del batch_outputs, batch_input_ids, batch_attention_mask

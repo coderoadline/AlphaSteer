@@ -43,6 +43,10 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                  steer_all_tokens: bool = False,
                  trajectory_k: int = 0,
                  trajectory_gamma: float = 0.85,
+                 residual_matrix: Optional[torch.Tensor] = None,
+                 residual_probe_w: Optional[torch.Tensor] = None,
+                 residual_tau: Optional[torch.Tensor] = None,
+                 residual_layers: Optional[List[int]] = None,
                  ):
         super().__init__(config, layer_idx)
         self.layer_idx = layer_idx
@@ -64,6 +68,17 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         # which must reproduce prefill-only open loop token-for-token.
         self.trajectory_k = int(trajectory_k)
         self.trajectory_gamma = float(trajectory_gamma)
+        # Residual pilot (docs/RESIDUAL_PILOT_PREREG.md, locked pre-run):
+        # probe judged ONCE at prefill-last on this layer's h; if triggered,
+        # add strength * h @ M_res at the same position. residual_matrix /
+        # probe absent (default) => OFF, original open loop unchanged.
+        self.residual_matrix = (residual_matrix.to(device)
+                                if residual_matrix is not None else None)
+        self.residual_probe_w = (residual_probe_w.float()
+                                 if residual_probe_w is not None else None)
+        self.residual_tau = residual_tau
+        self.residual_layers = residual_layers
+        self.debug_probe_trigger: List[bool] = []  # per-row, this batch
         self._gen_counter = None  # per-row generated-token counts (this batch)
         self.debug_coef_history: List[float] = []
 
@@ -76,10 +91,22 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         online_subspace: Optional[OnlineBenignSubspace]=None,
         steer_all_tokens: Optional[bool]=None,
         trajectory_k: Optional[int]=None,
-        trajectory_gamma: Optional[float]=None):
+        trajectory_gamma: Optional[float]=None,
+        residual_matrix: Optional[torch.Tensor]=None,
+        residual_probe_w: Optional[torch.Tensor]=None,
+        residual_tau: Optional[torch.Tensor]=None,
+        residual_layers: Optional[List[int]]=None):
 
         device = next(self.parameters()).device if device is None else device
 
+        if residual_matrix is not None:
+            self.residual_matrix = residual_matrix.to(device)
+        if residual_probe_w is not None:
+            self.residual_probe_w = residual_probe_w.float()
+        if residual_tau is not None:
+            self.residual_tau = residual_tau
+        if residual_layers is not None:
+            self.residual_layers = residual_layers
         if steer_all_tokens is not None:
             self.steer_all_tokens = bool(steer_all_tokens)
         if trajectory_k is not None:
@@ -119,6 +146,12 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         all_tokens_on = bool(getattr(self, "steer_all_tokens", False)) and not closed_loop_on
         traj_k = int(getattr(self, "trajectory_k", 0) or 0)
         traj_on = traj_k > 0 and not closed_loop_on and not all_tokens_on
+        # Residual arm: only meaningful on the original prefill-only path
+        # (mutually exclusive with closed-loop / B / trajectory, asserted in
+        # generate_response); probe judged once at prefill (T>1) below.
+        res_on = (getattr(self, "residual_matrix", None) is not None
+                  and getattr(self, "residual_probe_w", None) is not None
+                  and not closed_loop_on and not all_tokens_on and not traj_on)
         should_apply_steering = (
             has_matrix and self.strength != 0.0
             and (closed_loop_on or all_tokens_on or traj_on or hidden_states.shape[1] > 1)
@@ -200,6 +233,23 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                     steering_vector = None
             else:
                 steering_vector = last_hidden @ self.steering_matrix * self.strength
+                if res_on and hidden_states.shape[1] > 1:
+                    # Residual pilot: probe this layer's last-valid h ONCE
+                    # (prefill only, never re-judged per decode token). If
+                    # triggered, add strength * h @ M_res at the same spot:
+                    # steering_vector carries (orig + gated residual), so
+                    # untriggered rows are bit-identical to open loop.
+                    _j = (self.residual_layers.index(self.layer_idx)
+                          if self.residual_layers is not None
+                          and self.layer_idx in self.residual_layers else -1)
+                    if _j >= 0:
+                        w = self.residual_probe_w[_j].to(device)
+                        tau = float(self.residual_tau[_j])
+                        trig = (last_hidden.float() @ w) >= tau
+                        self.debug_probe_trigger = [bool(x) for x in trig.tolist()]
+                        if bool(trig.any()):
+                            res_vec = last_hidden @ self.residual_matrix * self.strength
+                            steering_vector = steering_vector + res_vec * trig.float().unsqueeze(-1).to(res_vec.dtype)
 
             if steering_vector is not None:
                 steering_vector = steering_vector.unsqueeze(1)
@@ -254,14 +304,18 @@ class AlphaQwen2Model(Qwen2Model):
         )
 
     def set_steering_parameters(self,
-                                steering_matrix: Optional[torch.Tensor]=None,
-                                strength: Optional[list[float]] = None,
-                                device: Optional[torch.device] = None,
-                                controller: Optional[ControllerConfig] = None,
-                                online_subspace: Optional[OnlineBenignSubspace] = None,
-                                steer_all_tokens: Optional[bool] = None,
-                                trajectory_k: Optional[int] = None,
-                                trajectory_gamma: Optional[float] = None):
+                                 steering_matrix: Optional[torch.Tensor]=None,
+                                 strength: Optional[list[float]] = None,
+                                 device: Optional[torch.device] = None,
+                                 controller: Optional[ControllerConfig] = None,
+                                 online_subspace: Optional[OnlineBenignSubspace] = None,
+                                 steer_all_tokens: Optional[bool] = None,
+                                 trajectory_k: Optional[int] = None,
+                                 trajectory_gamma: Optional[float] = None,
+                                 residual_matrix=None,
+                                 residual_probe_w=None,
+                                 residual_tau=None,
+                                 residual_layers=None):
         device = next(self.parameters()).device if device is None else device
 
         for layer_idx, layer in enumerate(self.layers):
@@ -277,6 +331,15 @@ class AlphaQwen2Model(Qwen2Model):
                 steer_all_tokens=steer_all_tokens,
                 trajectory_k=trajectory_k,
                 trajectory_gamma=trajectory_gamma,
+                residual_matrix=(residual_matrix[layer_idx]
+                                 if residual_matrix is not None else None),
+                residual_probe_w=(residual_probe_w[residual_layers.index(layer_idx)]
+                                  if residual_probe_w is not None and residual_layers is not None
+                                  and layer_idx in residual_layers else None),
+                residual_tau=(residual_tau[residual_layers.index(layer_idx)]
+                              if residual_tau is not None and residual_layers is not None
+                              and layer_idx in residual_layers else None),
+                residual_layers=residual_layers,
             )
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -313,12 +376,20 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
                         steer_all_tokens: Optional[bool] = None,
                         trajectory_k: Optional[int] = None,
                         trajectory_gamma: Optional[float] = None,
+                        residual_matrix=None,
+                        residual_probe_w=None,
+                        residual_tau=None,
+                        residual_layers=None,
                         **kwargs):
         model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
         model.set_steering_parameters(steering_matrix=steering_matrix, strength=strength,
                                       controller=controller, online_subspace=online_subspace,
                                       steer_all_tokens=steer_all_tokens,
-                                      trajectory_k=trajectory_k, trajectory_gamma=trajectory_gamma)
+                                      trajectory_k=trajectory_k, trajectory_gamma=trajectory_gamma,
+                                      residual_matrix=residual_matrix,
+                                      residual_probe_w=residual_probe_w,
+                                      residual_tau=residual_tau,
+                                      residual_layers=residual_layers)
         return model
 
     def set_steering_parameters(
@@ -329,7 +400,11 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             online_subspace: Optional[OnlineBenignSubspace] = None,
             steer_all_tokens: Optional[bool] = None,
             trajectory_k: Optional[int] = None,
-            trajectory_gamma: Optional[float] = None):
+            trajectory_gamma: Optional[float] = None,
+            residual_matrix=None,
+            residual_probe_w=None,
+            residual_tau=None,
+            residual_layers=None):
 
         device = next(self.parameters()).device
         if steering_matrix is not None:
@@ -344,4 +419,8 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             steer_all_tokens=steer_all_tokens,
             trajectory_k=trajectory_k,
             trajectory_gamma=trajectory_gamma,
+            residual_matrix=residual_matrix,
+            residual_probe_w=residual_probe_w,
+            residual_tau=residual_tau,
+            residual_layers=residual_layers,
         )
