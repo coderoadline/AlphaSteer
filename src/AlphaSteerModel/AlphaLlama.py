@@ -129,9 +129,10 @@ class AlphaLlamaDecoderLayer(LlamaDecoderLayer):
                 delta = self.steering_matrix
                 projector = None
                 if self.online_subspace is not None and cfg.online_expand:
-                    projector = self.online_subspace.projector(self.layer_idx, device)
-                    if projector is not None:
-                        delta = self.online_subspace.reproject_delta(self.layer_idx, delta)
+                    # Cached (I-P)Delta + GPU projector: recomputed only on
+                    # subspace refit / Delta object change, not per token.
+                    delta, projector = self.online_subspace.cached_delta_and_projector(
+                        self.layer_idx, delta)
                 elif cfg.benign_projector is not None:
                     projector = cfg.benign_projector[self.layer_idx].to(device)
 

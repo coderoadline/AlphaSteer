@@ -83,6 +83,14 @@ class OnlineBenignSubspace:
         self.buffers: list[Optional[torch.Tensor]] = [None] * num_layers
         self.counts = [0] * num_layers
         self.projectors: list[Optional[torch.Tensor]] = [None] * num_layers
+        # Cache: per-layer (projector_version, id(delta), device, dtype) ->
+        # (reprojected Delta', GPU projector). Invalidated on new _fit or when
+        # the steering-matrix object identity changes (set_steering_parameters
+        # with a new matrix); strength-only updates keep the same object and
+        # therefore do not spuriously invalidate. Removes the per-token
+        # CPU->GPU projector copy and P@Delta matmul from the decode loop.
+        self._delta_cache: dict = {}
+        self._fit_version = [0] * num_layers
 
     def maybe_add(self, layer_idx: int, h: torch.Tensor) -> bool:
         """Add benign hidden states h (B, D) on any device. Returns True if an update fired."""
@@ -127,6 +135,10 @@ class OnlineBenignSubspace:
         k = min(k, Vh.shape[0])
         V = Vh[:k].T.contiguous()  # (D, k) top benign directions
         self.projectors[layer_idx] = (V @ V.T).contiguous()
+        self._fit_version[layer_idx] += 1
+        # Drop stale cache entries for this layer (new projector).
+        for key in [k2 for k2 in self._delta_cache if k2[0] == layer_idx]:
+            del self._delta_cache[key]
 
     def projector(self, layer_idx: int, device) -> Optional[torch.Tensor]:
         p = self.projectors[layer_idx]
@@ -139,6 +151,24 @@ class OnlineBenignSubspace:
             return delta
         p = p.to(delta.device).to(delta.dtype)
         return delta - p @ delta
+
+    def cached_delta_and_projector(self, layer_idx: int, delta: torch.Tensor):
+        """Return (Delta', GPU projector) with per-(layer,fit,delta-id) caching.
+
+        Mathematically identical to projector()+reproject_delta(); the
+        expensive P@Delta and CPU->GPU copy happen once per fit / delta change.
+        """
+        if self.projectors[layer_idx] is None:
+            return delta, None
+        key = (layer_idx, self._fit_version[layer_idx], id(delta),
+               str(delta.device), str(delta.dtype))
+        hit = self._delta_cache.get(key)
+        if hit is not None:
+            return hit
+        delta2 = self.reproject_delta(layer_idx, delta)
+        proj_gpu = self.projector(layer_idx, delta.device)
+        self._delta_cache[key] = (delta2, proj_gpu)
+        return delta2, proj_gpu
 
     def memory_bytes(self) -> int:
         n = 0
