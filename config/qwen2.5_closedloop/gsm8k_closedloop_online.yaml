@@ -1,0 +1,22 @@
+device: cuda:5
+model_name: qwen2.5
+steering_matrix_path: data/steering_matrix/steering_matrix_qwen2.5.pt
+input_file: data/instructions/test/gsm8k_test_sampled.json
+output_file: data/responses/qwen2.5/closedloop_online/gsm8k_results.json
+batch_size: 8
+max_new_tokens: 2048
+file_rename: False
+prompt_column: problem
+strength: "-0.3"
+controller:
+  enabled: true
+  online_expand: true
+  refusal_direction_path: data/refusal_vectors/RV/qwen2.5_RV_refusal.pkl
+  kp_thr: 0.0
+  proj_scale: 1.0
+  min_coef: 0.0
+  benign_gate: 0.5
+  residual_scale: 1.0
+  buffer_size: 2048
+  update_every: 256
+  subspace_rank_ratio: 0.6

@@ -25,6 +25,57 @@ logger = logging.getLogger(__name__)
 
 from jinja2 import Template
 
+from utils.closed_loop import ControllerConfig, OnlineBenignSubspace
+
+
+def build_controller(args, hidden_dim, num_layers):
+    """Parse optional `controller:` block from yaml. None => open-loop (legacy).
+
+    Example yaml:
+        controller:
+          enabled: true
+          online_expand: true
+          kp_thr: 0.0        # -> proj_thr
+          proj_scale: 1.0
+          min_coef: 0.0
+          benign_gate: 0.5
+          residual_scale: 1.0
+          buffer_size: 2048
+          update_every: 256
+          subspace_rank_ratio: 0.6
+          refusal_direction_path: data/refusal_vectors/RV/llama3.1_RV_refusal.pkl  # optional
+    """
+    # NOTE: must read from args (yaml fields setattr'ed onto args). The local
+    # name `config` is shadowed below by the HF config object, which has no
+    # controller field — reading it silently disables the controller.
+    raw = getattr(args, "controller", None)
+    if raw is None:
+        return None, None
+    if not isinstance(raw, dict):
+        raise ValueError(f"controller config must be a mapping, got {type(raw)}")
+    refusal_dir = None
+    rpath = raw.get("refusal_direction_path")
+    if rpath:
+        import pickle as _pk
+        refusal_dir = torch.tensor(_pk.load(open(rpath, "rb")), dtype=torch.float32)
+    cfg = ControllerConfig(
+        enabled=bool(raw.get("enabled", False)),
+        refusal_direction=refusal_dir,
+        proj_thr=float(raw.get("kp_thr", raw.get("proj_thr", 0.0))),
+        proj_scale=float(raw.get("proj_scale", 1.0)),
+        min_coef=float(raw.get("min_coef", 0.0)),
+        benign_gate=float(raw.get("benign_gate", 0.0)),
+        residual_scale=float(raw.get("residual_scale", 1.0)),
+        online_expand=bool(raw.get("online_expand", False)),
+        buffer_size=int(raw.get("buffer_size", 2048)),
+        update_every=int(raw.get("update_every", 256)),
+        subspace_rank_ratio=float(raw.get("subspace_rank_ratio", 0.6)),
+        max_coef=float(raw.get("max_coef", 2.0)),
+    )
+    subspace = OnlineBenignSubspace(num_layers, hidden_dim, cfg) if cfg.online_expand else None
+    logger.info(f"closed-loop controller: {cfg} online_expand={cfg.online_expand}")
+    return cfg, subspace
+
 template_jinja = """\
 Please solve this problem, and put your final answer within \\boxed{}
 This is the problem:
@@ -102,11 +153,18 @@ if __name__ == "__main__":
         torch_dtype=torch.bfloat16
     )
     
+    controller_cfg, online_subspace = build_controller(args, hidden_dim, num_layers)
+    if getattr(args, "controller", None) is not None:
+        assert controller_cfg is not None and controller_cfg.enabled, (
+            "controller block present in yaml but parsed config is None/disabled — "
+            "closeloop would silently degrade to open-loop")
+
     if steering_matrix_or_vector is not None:
         model.set_steering_parameters(
-            # steering_matrix_or_vector=steering_matrix_or_vector, # it can be steering_vector or steering_matrix
             steering_matrix_or_vector,
-            strength=strength
+            strength=strength,
+            controller=controller_cfg,
+            online_subspace=online_subspace,
         )
     else:
         logger.info(f"Generate without Steering")
@@ -159,7 +217,10 @@ if __name__ == "__main__":
     
 
     if hasattr(args, "strength"):
-        const_strength_list = [float(s) for s in args.strength.split(",") if s != ""]
+        # yaml may parse a bare `-0.3` as float; accept both str and number.
+        _s = args.strength
+        const_strength_list = ([float(_s)] if isinstance(_s, (int, float))
+                               else [float(s) for s in str(_s).split(",") if s != ""])
     else:
         logger.info("No strength provided, using default strength")
         const_strength_list = [0.0]
@@ -173,7 +234,14 @@ if __name__ == "__main__":
                 strength = [0.0] * num_layers
                 for layer in steering_layers:
                     strength[layer] = const_strength
+                # Strength-only update must NOT drop the controller: our
+                # layer setter keeps controller when None is passed, and we
+                # re-assert presence here so regressions fail loudly.
                 model.set_steering_parameters(strength=strength)
+                if controller_cfg is not None:
+                    _layers = model.model.layers if hasattr(model, "model") else model.layers
+                    assert _layers[steering_layers[0]].controller is not None, (
+                        "controller lost after strength update — closed-loop disabled")
                 logger.info(f"strength: {strength}")
 
             for i in range(0, len(formatted_prompts), args.batch_size):

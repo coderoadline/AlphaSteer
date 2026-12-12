@@ -6,6 +6,10 @@ steering_matrix/
 requirements(drop).txt
 
 config/
+!config/qwen2.5/
+!config/qwen2.5/*.yaml
+!config/qwen2.5_closedloop/
+!config/qwen2.5_closedloop/*.yaml
 responses/
 git_codes/
 data/

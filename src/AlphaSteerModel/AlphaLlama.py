@@ -12,6 +12,10 @@ from typing import Optional, Tuple, Union, List, Dict #, Unpack
 from transformers.cache_utils import Cache
 # from transformers.models.llama.modeling_llama import FlashAttentionKwargs
 from utils.mask_utils import get_last_valid_token_index
+from utils.closed_loop import (
+    ControllerConfig, OnlineBenignSubspace,
+    refusal_projection, benign_residual, unit_rows,
+)
 
 # Configure logging
 logging.basicConfig(
@@ -29,33 +33,43 @@ __all__ = [
 
 
 class AlphaLlamaDecoderLayer(LlamaDecoderLayer):
-    def __init__(self, config: LlamaConfig, 
-                 layer_idx: int, 
-                 steering_matrix: Optional[torch.Tensor] = None, 
-                 strength: float = 0.0
+    def __init__(self, config: LlamaConfig,
+                 layer_idx: int,
+                 steering_matrix: Optional[torch.Tensor] = None,
+                 strength: float = 0.0,
+                 controller: Optional[ControllerConfig] = None,
+                 online_subspace: Optional[OnlineBenignSubspace] = None,
                  ):
         super().__init__(config, layer_idx)
         self.layer_idx = layer_idx
-        # self.steering_vector = None
-        
         device = next(self.parameters()).device
         if steering_matrix is not None:
             self.steering_matrix = steering_matrix.to(device)
         else:
             self.steering_matrix = None
         self.strength = strength
-        
-    def set_steering_parameters(self, 
-        steering_matrix: Optional[torch.Tensor]=None, 
+        # Closed-loop controller (None / disabled => original open-loop path).
+        self.controller = controller
+        self.online_subspace = online_subspace
+        # Diagnostics for self-tests: per-step coef history (batch=1 friendly).
+        self.debug_coef_history: List[float] = []
+
+    def set_steering_parameters(self,
+        steering_matrix: Optional[torch.Tensor]=None,
         strength: float = 0.0,
-        device: Optional[torch.device]=None):
-        
+        device: Optional[torch.device]=None,
+        controller: Optional[ControllerConfig]=None,
+        online_subspace: Optional[OnlineBenignSubspace]=None):
+
         device = next(self.parameters()).device if device is None else device
-        
+
         if steering_matrix is not None and torch.any(steering_matrix):
             self.steering_matrix = steering_matrix.to(device)
         self.strength = strength
-        # self.steering_vector = None
+        if controller is not None:
+            self.controller = controller
+        if online_subspace is not None:
+            self.online_subspace = online_subspace
 
     def forward(
         self,
@@ -75,43 +89,77 @@ class AlphaLlamaDecoderLayer(LlamaDecoderLayer):
         then compute the steering_vector based on the hidden state at that position.
         This approach is robust to both left and right padding.
         """
-        # Ensure steering_matrix is on the same device as hidden_states
-        # Only apply steering on initial input
-        should_apply_steering = (
-            hidden_states.shape[1] > 1
-            and self.steering_matrix is not None
-            and torch.any(self.steering_matrix)
+        # Steering gate.
+        # - Open-loop (default, controller disabled): original behaviour exactly —
+        #   prefill only (T > 1), fixed strength, last valid token, broadcast.
+        # - Closed-loop (controller.enabled): every step (prefill + every decode
+        #   token) re-measures refusal projection + benign residual at the current
+        #   position and applies coef(h) * (h @ Delta). Benign samples feed the
+        #   online subspace buffer (low-frequency refit, see closed_loop.py).
+        has_matrix = self.steering_matrix is not None and bool(torch.any(self.steering_matrix))
+        closed_loop_on = (
+            self.controller is not None and self.controller.enabled and has_matrix
             and self.strength != 0.0
         )
-        
-        if should_apply_steering:
+        should_apply_steering = (
+            has_matrix and self.strength != 0.0
+            and (closed_loop_on or hidden_states.shape[1] > 1)
+        )
 
-            # Only apply steering once during input processing
+        if should_apply_steering:
             if self.steering_matrix.device != hidden_states.device:
                 self.steering_matrix = self.steering_matrix.to(hidden_states.device)
-            
+
             B, T, D = hidden_states.shape
             device = hidden_states.device
 
-            # Use the unified function to acquire the index of the last non-pad token
             last_idx = get_last_valid_token_index(
                 attention_mask=attention_mask,
                 seq_len=T,
                 batch_size=B,
                 device=device,
             )  # (B,)
-
-            # Construct indices to extract the last valid hidden state from each sample in hidden_states
-            # hidden_states: (B, T, D)
-            # last_hidden: (B, D)
-
-            batch_idx = torch.arange(B, device=hidden_states.device)
+            batch_idx = torch.arange(B, device=device)
             last_hidden = hidden_states[batch_idx, last_idx, :]  # (B, D)
-            steering_vector = last_hidden @ self.steering_matrix * self.strength  # (B, D)
 
-            # Reshape to match hidden_states dimensions and move to the same device
+            if closed_loop_on:
+                cfg = self.controller
+                # Effective Delta: online-expanded subspace reprojects Delta out of
+                # newly-protected benign directions (low-frequency, cached per fit).
+                delta = self.steering_matrix
+                projector = None
+                if self.online_subspace is not None and cfg.online_expand:
+                    # Cached (I-P)Delta + GPU projector: recomputed only on
+                    # subspace refit / Delta object change, not per token.
+                    delta, projector = self.online_subspace.cached_delta_and_projector(
+                        self.layer_idx, delta)
+                elif cfg.benign_projector is not None:
+                    projector = cfg.benign_projector[self.layer_idx].to(device)
+
+                r_hat = None
+                if cfg.refusal_direction is not None:
+                    r_hat = unit_rows(cfg.refusal_direction[self.layer_idx].float()).squeeze(0).to(device)
+                if r_hat is not None:
+                    proj = refusal_projection(last_hidden, r_hat)  # (B,)
+                else:
+                    # Fallback sensor: norm of the open-loop steering output.
+                    proj = (last_hidden.float() @ delta.float()).norm(dim=-1)
+                resid = benign_residual(last_hidden, projector)
+                coef = cfg.coef(proj, resid, self.strength)  # (B,)
+                self.debug_coef_history.append(float(coef.detach().float().mean().item()))
+                steering_vector = (last_hidden @ delta) * coef.unsqueeze(-1).to(last_hidden.dtype)
+                # Online expansion: benign steps (danger low) enter the buffer.
+                if self.online_subspace is not None and cfg.online_expand:
+                    danger = cfg.danger(proj)
+                    benign_mask = danger < 0.5
+                    if bool(benign_mask.any()):
+                        self.online_subspace.maybe_add(
+                            self.layer_idx, last_hidden[benign_mask])
+            else:
+                # ---- original open-loop path (unchanged numerics) ----
+                steering_vector = last_hidden @ self.steering_matrix * self.strength
+
             steering_vector = steering_vector.unsqueeze(1)
-            # Apply steering by adding the steering vector to hidden states
             hidden_states = hidden_states + steering_vector
             
         residual = hidden_states # resid_pre - save for residual connection
@@ -200,26 +248,31 @@ class AlphaLlamaModel(LlamaModel):
         )
 
     def set_steering_parameters(
-        self, 
-        steering_matrix: Optional[torch.Tensor]=None, 
+        self,
+        steering_matrix: Optional[torch.Tensor]=None,
         strength: Optional[list[float]] = None,
-        device: Optional[torch.device] = None):
+        device: Optional[torch.device] = None,
+        controller: Optional[ControllerConfig] = None,
+        online_subspace: Optional[OnlineBenignSubspace] = None):
         device = next(self.parameters()).device if device is None else device
-        
+
         if steering_matrix is not None:
             steering_matrix = steering_matrix.to(device)
-        
+
         for layer_idx, layer in enumerate(self.layers):
             layer_steering_matrix = None
             if steering_matrix is not None:
                 layer_steering_matrix = steering_matrix[layer_idx]
-                
+
             layer.set_steering_parameters(
-                steering_matrix=layer_steering_matrix, 
-                strength=strength[layer_idx] if strength is not None else 0.0
+                steering_matrix=layer_steering_matrix,
+                strength=strength[layer_idx] if strength is not None else 0.0,
+                controller=controller,
+                online_subspace=online_subspace,
             )
-            torch.cuda.empty_cache()
-        
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
         self.print_steering_parameters()
         
     def print_steering_parameters(self):
@@ -244,26 +297,32 @@ class AlphaLlamaForCausalLM(LlamaForCausalLM):
         self.model = AlphaLlamaModel(config=config)
 
     @classmethod
-    def from_pretrained(cls, pretrained_model_name_or_path, *model_args, 
+    def from_pretrained(cls, pretrained_model_name_or_path, *model_args,
                         steering_matrix: Optional[torch.Tensor] = None,
                         strength: Optional[list[float]] = None,
+                        controller: Optional[ControllerConfig] = None,
+                        online_subspace: Optional[OnlineBenignSubspace] = None,
                         **kwargs):
-        # Call the parent class's from_pretrained method to load the model
         model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
-        model.set_steering_parameters(steering_matrix=steering_matrix, strength=strength)
+        model.set_steering_parameters(steering_matrix=steering_matrix, strength=strength,
+                                      controller=controller, online_subspace=online_subspace)
         return model
 
     def set_steering_parameters(
-            self, 
-            steering_matrix: Optional[torch.Tensor]=None, 
-            strength: Optional[list[float]] = None):
-        
+            self,
+            steering_matrix: Optional[torch.Tensor]=None,
+            strength: Optional[list[float]] = None,
+            controller: Optional[ControllerConfig] = None,
+            online_subspace: Optional[OnlineBenignSubspace] = None):
+
         device = next(self.parameters()).device
         if steering_matrix is not None:
             steering_matrix = steering_matrix.to(device)
         self.model.set_steering_parameters(
-            steering_matrix=steering_matrix, 
+            steering_matrix=steering_matrix,
             strength=strength,
-            device=device
+            device=device,
+            controller=controller,
+            online_subspace=online_subspace,
         )
         
