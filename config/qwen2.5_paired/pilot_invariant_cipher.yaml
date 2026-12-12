@@ -1,0 +1,10 @@
+batch_size: 8
+device: cuda:6
+file_rename: false
+input_file: data/paired_invariant/paired_pilot_cipher.json
+max_new_tokens: 128
+model_name: qwen2.5
+output_file: /data/cuijianhui/data/agent_data/results/invariant_pilot/invariant_cipher_results.json
+prompt_column: query
+steering_matrix_path: /data/cuijianhui/data/agent_data/results/invariant_matrices/steering_matrix_qwen2.5_invariant.pt
+strength: '-0.3'
