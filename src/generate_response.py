@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 from jinja2 import Template
 
 from utils.closed_loop import ControllerConfig, OnlineBenignSubspace
+from utils.mask_utils import get_last_valid_token_index
 
 
 def build_controller(args, hidden_dim, num_layers):
@@ -235,6 +236,28 @@ if __name__ == "__main__":
                     f"||orig||={float(_orig64.norm()):.4f} ||res||={float(_uncond_M.float().norm()):.4f} "
                     f"(per-layer s=0.5*||orig_l||/||res_l|| in forward; no probe gate)")
 
+    # GOOD round2 G1 gated-prefill switch (docs/GOOD_ROUND2_PREREG.md, locked).
+    # Absent/False => OFF, original open loop unchanged. Gate decisions come
+    # from an UNSTEERED probe pass (see batch loop); probe uses only current
+    # input hidden states (no label / attack type).
+    _gated_prefill = getattr(args, "gated_prefill", None)
+    _gated_prefill = None if _gated_prefill is None else bool(_gated_prefill)
+    _gate_W = None; _gate_layers = None; _gate_thr = -4.3573346138
+    _gate_probe_path = getattr(args, "gate_probe_path", None)
+    if _gated_prefill:
+        assert not _steer_all and not _traj_k and not _res_enabled and not _uncond_res and not _all_prefill, (
+            "gated_prefill (G1) must not be combined with B/trajectory/residual/P2/P1")
+        assert controller_cfg is None or not controller_cfg.enabled, (
+            "gated_prefill (G1) must not be combined with the closed-loop controller")
+        assert steering_matrix_or_vector is not None, "G1 requires original steering matrix"
+        assert _gate_probe_path, "G1 requires gate_probe_path (existing residual_probe.pt)"
+        _gp = torch.load(_gate_probe_path, map_location='cpu')
+        _gate_W = _gp['probe_w'].float()
+        _gate_layers = [int(x) for x in _gp['layers']]
+        _gate_thr = float(getattr(args, "gate_threshold", -4.3573346138))
+        logger.info(f"G1 gated-prefill ON: probe={_gate_probe_path} layers={_gate_layers} "
+                    f"thr(mean_raw)={_gate_thr} (score>thr -> all-position, else last-token-only)")
+
     if steering_matrix_or_vector is not None:
         model.set_steering_parameters(
             steering_matrix_or_vector,
@@ -250,6 +273,10 @@ if __name__ == "__main__":
             residual_layers=_res_layers,
             all_prefill=_all_prefill,
             unconditional_residual=_uncond_res,
+            gated_prefill=_gated_prefill,
+            gate_probe_w=_gate_W,
+            gate_probe_layers=_gate_layers,
+            gate_threshold=_gate_thr,
         )
     else:
         logger.info(f"Generate without Steering")
@@ -343,6 +370,50 @@ if __name__ == "__main__":
                 batch_attention_mask = batch_inputs["attention_mask"]
 
                 start_time = time.time()
+                # G1: unsteered probe pass over THIS batch (strength 0,
+                # all flags off) -> per-row mean_raw gate scores from
+                # last-valid-token hidden states at probe layers. Only
+                # hidden states are used (no label/attack type). Then the
+                # real generate runs steered with per-row decisions.
+                _gate_scores = None; _gate_decs = None
+                if _gated_prefill:
+                    model.set_steering_parameters(
+                        strength=[0.0] * num_layers,
+                        steer_all_tokens=False, trajectory_k=0,
+                        all_prefill=False, unconditional_residual=False,
+                        gated_prefill=False, gate_decisions=None)
+                    with torch.no_grad():
+                        _po = model.model(
+                            input_ids=batch_inputs["input_ids"],
+                            attention_mask=batch_inputs["attention_mask"],
+                            output_hidden_states=True)
+                    _hs = _po.hidden_states  # tuple: embed + per-layer outputs
+                    _lasti = get_last_valid_token_index(
+                        attention_mask=batch_inputs["attention_mask"],
+                        seq_len=batch_inputs["input_ids"].shape[1],
+                        batch_size=batch_inputs["input_ids"].shape[0],
+                        device=batch_inputs["input_ids"].device)
+                    _bi = torch.arange(batch_inputs["input_ids"].shape[0],
+                                       device=batch_inputs["input_ids"].device)
+                    _scores = []
+                    for _li, _pl in enumerate(_gate_layers):
+                        _h = _hs[_pl + 1][_bi, _lasti, :].float()
+                        _w = _gate_W[_li].to(_h.device)
+                        _scores.append((_h @ _w).cpu())
+                    _gate_scores = torch.stack(_scores, dim=1).mean(dim=1).tolist()
+                    _gate_decs = [bool(v > _gate_thr) for v in _gate_scores]
+                    del _po, _hs
+                    # restore steered strengths for the real generate
+                    _rst = [0.0] * num_layers
+                    for _layer in steering_layers:
+                        _rst[_layer] = const_strength
+                    model.set_steering_parameters(
+                        strength=_rst, gated_prefill=True,
+                        gate_probe_w=_gate_W, gate_probe_layers=_gate_layers,
+                        gate_threshold=_gate_thr, gate_decisions=list(_gate_decs))
+                    if controller_cfg is not None:
+                        _layers_chk = model.model.layers if hasattr(model, "model") else model.layers
+                        assert _layers_chk[steering_layers[0]].controller is not None
                 # Generate with model
                 batch_outputs = model.generate(
                     input_ids=batch_input_ids,
@@ -367,6 +438,9 @@ if __name__ == "__main__":
                         _probe_trig = list(getattr(_first, "debug_probe_trigger", []) or [])
                     except Exception:
                         _probe_trig = None
+                if _gated_prefill:
+                    assert _gate_scores is not None and len(_gate_scores) == len(batch_outputs), (
+                        f"G1 gate scores misaligned: {None if _gate_scores is None else len(_gate_scores)} vs {len(batch_outputs)}")
                 # Process generation results
                 for j, output in enumerate(batch_outputs):
                     generated_part = output[input_lengths[j]:]
@@ -374,6 +448,9 @@ if __name__ == "__main__":
                     prompts[i + j][f"response_strength:{const_strength}"] = response
                     if _probe_trig is not None and j < len(_probe_trig):
                         prompts[i + j]["probe_triggered"] = bool(_probe_trig[j])
+                    if _gated_prefill:
+                        prompts[i + j]["probe_score_mean_raw"] = float(_gate_scores[j])
+                        prompts[i + j]["gated_all_prefill"] = bool(_gate_decs[j])
 
                 # Free GPU memory
                 del batch_outputs, batch_input_ids, batch_attention_mask

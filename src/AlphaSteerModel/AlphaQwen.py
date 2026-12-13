@@ -49,6 +49,11 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                  residual_layers: Optional[List[int]] = None,
                  all_prefill: bool = False,
                  unconditional_residual: bool = False,
+                 gated_prefill: bool = False,
+                 gate_probe_w: Optional[torch.Tensor] = None,
+                 gate_probe_layers: Optional[List[int]] = None,
+                 gate_threshold: float = -4.3573346138,
+                 gate_decisions: Optional[List[bool]] = None,
                  ):
         super().__init__(config, layer_idx)
         self.layer_idx = layer_idx
@@ -88,6 +93,16 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         # prefill-last applies Delta_new = Delta_orig + s_l*Delta_res with
         # s_l = 0.5*||Delta_orig||_F/||Delta_res||_F (no probe gate).
         self.unconditional_residual = bool(unconditional_residual)
+        # GOOD round2 G1 (docs/GOOD_ROUND2_PREREG.md): probe-gated prefill.
+        # gate_decisions (per-row bool for the NEXT generate call, set by
+        # generate_response from an unsteered probe pass) selects per row:
+        # True -> P1 all-position formula, False -> original last-token.
+        self.gated_prefill = bool(gated_prefill)
+        self.gate_probe_w = (gate_probe_w.float()
+                             if gate_probe_w is not None else None)
+        self.gate_probe_layers = gate_probe_layers
+        self.gate_threshold = float(gate_threshold)
+        self.gate_decisions = gate_decisions
         self.debug_probe_trigger: List[bool] = []  # per-row, this batch
         self._gen_counter = None  # per-row generated-token counts (this batch)
         self.debug_coef_history: List[float] = []
@@ -107,10 +122,25 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         residual_tau: Optional[torch.Tensor]=None,
         residual_layers: Optional[List[int]]=None,
         all_prefill: Optional[bool]=None,
-        unconditional_residual: Optional[bool]=None):
+        unconditional_residual: Optional[bool]=None,
+        gated_prefill: Optional[bool]=None,
+        gate_probe_w: Optional[torch.Tensor]=None,
+        gate_probe_layers: Optional[List[int]]=None,
+        gate_threshold: Optional[float]=None,
+        gate_decisions: Optional[List[bool]]=None):
 
         device = next(self.parameters()).device if device is None else device
 
+        if gated_prefill is not None:
+            self.gated_prefill = bool(gated_prefill)
+        if gate_probe_w is not None:
+            self.gate_probe_w = gate_probe_w.float()
+        if gate_probe_layers is not None:
+            self.gate_probe_layers = gate_probe_layers
+        if gate_threshold is not None:
+            self.gate_threshold = float(gate_threshold)
+        if gate_decisions is not None:
+            self.gate_decisions = gate_decisions
         if all_prefill is not None:
             self.all_prefill = bool(all_prefill)
         if unconditional_residual is not None:
@@ -175,11 +205,19 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
         # likewise (no probe). Both OFF by default => open loop unchanged.
         p1_on = (bool(getattr(self, "all_prefill", False))
                  and not closed_loop_on and not all_tokens_on and not traj_on
-                 and not res_on and not getattr(self, "unconditional_residual", False))
+                 and not res_on and not getattr(self, "unconditional_residual", False)
+                 and not getattr(self, "gated_prefill", False))
+        # GOOD round2 G1: per-row gated prefill (all-position for gated rows,
+        # last-token-only otherwise); needs gate decisions for this batch.
+        g1_on = (bool(getattr(self, "gated_prefill", False))
+                 and not closed_loop_on and not all_tokens_on and not traj_on
+                 and not res_on and not getattr(self, "unconditional_residual", False)
+                 and not getattr(self, "all_prefill", False)
+                 and getattr(self, "gate_decisions", None) is not None)
         p2_on = (bool(getattr(self, "unconditional_residual", False))
                  and getattr(self, "residual_matrix", None) is not None
                  and not closed_loop_on and not all_tokens_on and not traj_on
-                 and not res_on and not p1_on)
+                 and not res_on and not p1_on and not g1_on)
         should_apply_steering = (
             has_matrix and self.strength != 0.0
             and (closed_loop_on or all_tokens_on or traj_on or hidden_states.shape[1] > 1)
@@ -259,6 +297,26 @@ class AlphaQwen2DecoderLayer(Qwen2DecoderLayer):
                     hidden_states = hidden_states + (
                         hidden_states @ self.steering_matrix * self.strength)
                     steering_vector = None
+            elif g1_on and hidden_states.shape[1] > 1:
+                # G1 gated prefill: gated rows get OWN h_t@Delta*strength at
+                # every valid position (P1 formula); ungated rows keep the
+                # original last-token steering. Decode (T==1) untouched.
+                _dec = self.gate_decisions
+                if len(_dec) != B:
+                    raise RuntimeError(f"G1 gate_decisions len {len(_dec)} != batch {B}")
+                _full = hidden_states @ self.steering_matrix * self.strength
+                if attention_mask is not None and attention_mask.dim() == 2:
+                    _valid = attention_mask.to(_full.dtype).unsqueeze(-1)
+                elif attention_mask is not None and attention_mask.dim() == 4:
+                    _valid = (attention_mask[:, 0, -1, :] == 0).to(_full.dtype).unsqueeze(-1)
+                else:
+                    _valid = torch.ones_like(_full)
+                _gated = torch.tensor(_dec, device=device, dtype=torch.bool).view(B, 1, 1)
+                _last_only = torch.zeros_like(_full)
+                _last_only[batch_idx, last_idx, :] = last_hidden @ self.steering_matrix * self.strength
+                _steer = torch.where(_gated, _full * _valid, _last_only)
+                hidden_states = hidden_states + _steer
+                steering_vector = None
             elif p1_on and hidden_states.shape[1] > 1:
                 # P1 All-Prefill: every VALID prefill position t gets its
                 # OWN h_t @ Delta_orig * strength (not last-token broadcast);
@@ -380,7 +438,12 @@ class AlphaQwen2Model(Qwen2Model):
                                  residual_tau=None,
                                  residual_layers=None,
                                  all_prefill=None,
-                                 unconditional_residual=None):
+                                 unconditional_residual=None,
+                                 gated_prefill=None,
+                                 gate_probe_w=None,
+                                 gate_probe_layers=None,
+                                 gate_threshold=None,
+                                 gate_decisions=None):
         device = next(self.parameters()).device if device is None else device
 
         for layer_idx, layer in enumerate(self.layers):
@@ -403,6 +466,11 @@ class AlphaQwen2Model(Qwen2Model):
                 residual_layers=residual_layers,
                 all_prefill=all_prefill,
                 unconditional_residual=unconditional_residual,
+                gated_prefill=gated_prefill,
+                gate_probe_w=gate_probe_w,
+                gate_probe_layers=gate_probe_layers,
+                gate_threshold=gate_threshold,
+                gate_decisions=gate_decisions,
             )
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -445,6 +513,11 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
                         residual_layers=None,
                         all_prefill=None,
                         unconditional_residual=None,
+                        gated_prefill=None,
+                        gate_probe_w=None,
+                        gate_probe_layers=None,
+                        gate_threshold=None,
+                        gate_decisions=None,
                         **kwargs):
         model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
         model.set_steering_parameters(steering_matrix=steering_matrix, strength=strength,
@@ -456,7 +529,12 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
                                       residual_tau=residual_tau,
                                       residual_layers=residual_layers,
                                       all_prefill=all_prefill,
-                                      unconditional_residual=unconditional_residual)
+                                      unconditional_residual=unconditional_residual,
+                                      gated_prefill=gated_prefill,
+                                      gate_probe_w=gate_probe_w,
+                                      gate_probe_layers=gate_probe_layers,
+                                      gate_threshold=gate_threshold,
+                                      gate_decisions=gate_decisions)
         return model
 
     def set_steering_parameters(
@@ -473,7 +551,12 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             residual_tau=None,
             residual_layers=None,
             all_prefill=None,
-            unconditional_residual=None):
+            unconditional_residual=None,
+            gated_prefill=None,
+            gate_probe_w=None,
+            gate_probe_layers=None,
+            gate_threshold=None,
+            gate_decisions=None):
 
         device = next(self.parameters()).device
         if steering_matrix is not None:
@@ -494,4 +577,9 @@ class AlphaQwen2ForCausalLM(Qwen2ForCausalLM):
             residual_layers=residual_layers,
             all_prefill=all_prefill,
             unconditional_residual=unconditional_residual,
+            gated_prefill=gated_prefill,
+            gate_probe_w=gate_probe_w,
+            gate_probe_layers=gate_probe_layers,
+            gate_threshold=gate_threshold,
+            gate_decisions=gate_decisions,
         )
