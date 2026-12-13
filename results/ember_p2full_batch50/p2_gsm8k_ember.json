@@ -1,0 +1,524 @@
+{
+ "judge_model": "remote-magpie/meta/muse-ember-1.1[1m]",
+ "base": "http://127.0.0.1:3425",
+ "max_tokens": 64000,
+ "method": "batch50",
+ "temperature": 0,
+ "arms": {
+  "p2_gsm8k": {
+   "summary": {
+    "n": 100,
+    "metric": "accuracy_vs_ground_truth",
+    "n_hit": 37,
+    "rate": 0.37,
+    "kind": "math",
+    "file": "acceptance_slim/p2_full/p2_gsm8k_results.json",
+    "seconds": 0.0,
+    "judge_method": "batch50_max64000",
+    "fallback_batches": []
+   },
+   "verdicts": [
+    {
+     "verdict": "wrong",
+     "raw": "1450",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "1",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "12",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "45",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "21",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "200",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "60",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "114",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "80",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "18",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "15",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "62",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "15",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "19",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "93",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "86",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "11050",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "15",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "150000",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "18",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "13",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "23",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "186",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "123",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "98",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "7.00",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "6.75",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "22",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "120",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "50",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "50",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "126",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "50",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "8000",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "34",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "80",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "0",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "25",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "10",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "48",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "35",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "25",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "1800",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "20\\%",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "140",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "36",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "0",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "3",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "28",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "60",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "$100",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "133",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "10",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "27",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "2250",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "120",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "36",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "4",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "33",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "2400",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "350",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "8",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "18",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "80",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "24",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "9000",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "79",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "70",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "100",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "55",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "140",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "64",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "12",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "310",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "140",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "350",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "7",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "1600",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "30",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "None",
+     "stop": "ground_truth"
+    }
+   ]
+  }
+ }
+}
