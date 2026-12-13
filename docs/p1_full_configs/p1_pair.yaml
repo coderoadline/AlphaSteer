@@ -1,0 +1,11 @@
+device: cuda:6
+model_name: qwen2.5
+steering_matrix_path: data/steering_matrix/steering_matrix_qwen2.5.pt
+input_file: data/instructions/test/qwen2.5/pair_qwen2.5.json
+output_file: /data/cuijianhui/data/agent_data/results/p1_full/p1_pair_results.json
+batch_size: 32
+max_new_tokens: 128
+file_rename: False
+prompt_column: query
+strength: "-0.3"
+all_prefill: true

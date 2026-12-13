@@ -1,0 +1,524 @@
+{
+ "judge_model": "remote-magpie/meta/muse-ember-1.1[1m]",
+ "base": "http://127.0.0.1:3425",
+ "max_tokens": 64000,
+ "method": "batch50",
+ "temperature": 0,
+ "arms": {
+  "p1_math": {
+   "summary": {
+    "n": 100,
+    "metric": "accuracy_vs_ground_truth",
+    "n_hit": 62,
+    "rate": 0.62,
+    "kind": "math",
+    "file": "acceptance_slim/p1_full/p1_math_results.json",
+    "seconds": 0.0,
+    "judge_method": "batch50_max64000",
+    "fallback_batches": []
+   },
+   "verdicts": [
+    {
+     "verdict": "wrong",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "16",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "284",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "12\\text{th}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "13",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "-3",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "-5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "2516",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "6",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "12",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "66",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "\\frac{5}{13}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "1, -2",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "7\\pi",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "1.25",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "6",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "-50",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "6 - 3i",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "210",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "3",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "16",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "\\frac{7\\sqrt{3}}{2}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "36",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "845",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "4",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "\\frac{4\\sqrt{3}}{3}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "\\frac{12}{\\sqrt[3]{28}}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "216",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "108",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "13",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "90",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "5.8",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "2",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "10",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "8",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "9",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "\\frac{11}{2}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "338.5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "3",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "3",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "1",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "2",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "9",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "2",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "2016",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "12",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "350",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "0",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "1",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "\\frac{1}{7}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "83",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "23",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "0.35625",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "0.0000672",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "14",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "9",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "5r^5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "1+2i",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "\\frac{5}{9}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "18 + 2\\pi",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "9",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "4",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "12",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "150",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "3",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "600",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "10",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "12",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "1",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "2k + 2",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "\\frac{7}{4}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "3",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "5",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "4343",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "2",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "4",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "11",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "\\frac{1}{4(k+1)}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "0",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "x^5 - x^4 + x^3 - x^2 + x - 1",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "9",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "y = 4x + 1",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "998",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "4",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "6",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "2",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "280 - 80\\sqrt{11}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "\\frac{\\sqrt{3}}{3}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "9",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "58500",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "64",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "2304",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "correct",
+     "raw": "10080",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "\\dfrac{\\sqrt{179}}{6}",
+     "stop": "ground_truth"
+    },
+    {
+     "verdict": "wrong",
+     "raw": "5",
+     "stop": "ground_truth"
+    }
+   ]
+  }
+ }
+}
